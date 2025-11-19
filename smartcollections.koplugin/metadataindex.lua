@@ -130,6 +130,30 @@ local function find_calibre_metadata(root_dir)
     return nil, nil
 end
 
+-- Load a Calibre metadata JSON file in a way that's friendly to low‑memory
+-- devices: try full rapidjson.load first (to preserve user_metadata and
+-- custom columns), and only fall back to rapidjson.load_calibre if that
+-- fails (e.g., due to memory constraints).
+local function load_calibre_metadata_json(path)
+    local ok_json, rapidjson = pcall(require, "rapidjson")
+    if not ok_json or not rapidjson then
+        return nil, "rapidjson not available"
+    end
+    -- First, try the generic loader, which returns the full JSON tree.
+    local ok, data, err = pcall(rapidjson.load, path)
+    if not ok or not data then
+        -- If that failed and load_calibre is available (optimized for
+        -- Calibre's metadata format), try that as a fallback.
+        if type(rapidjson.load_calibre) == "function" then
+            ok, data, err = pcall(rapidjson.load_calibre, path)
+        end
+    end
+    if not ok then
+        return nil, err
+    end
+    return data, err
+end
+
 function MetaIndex:ensureLoaded()
     if self._books then
         return
@@ -140,7 +164,7 @@ function MetaIndex:ensureLoaded()
     -- 1) Primary source: Calibre `.metadata.calibre` / `.calibre.metadata`
     --    discovered by walking from the user's KOReader home folder (file browser root).
     do
-        local ok_json, rapidjson = pcall(require, "rapidjson")
+        local ok_json = pcall(require, "rapidjson")
         if ok_json then
             local root
 
@@ -190,14 +214,39 @@ function MetaIndex:ensureLoaded()
             end
 
             if root then
-                local meta_path, lib_root = find_calibre_metadata(root)
-                if meta_path and lib_root then
-                    local data, jerr = rapidjson.load(meta_path)
-                    if data and type(data) == "table" then
-                        books = self:normalizeFromCalibreJson(lib_root, data)
-                        logger.dbg("SmartCollections.MetaIndex: loaded metadata from", meta_path)
-                    else
-                        logger.warn("SmartCollections.MetaIndex: unable to load calibre metadata from", meta_path, jerr)
+                -- 1e) Optional manual override: a single metadata file placed
+                --     under KOReader's cache directory so it works even if
+                --     the real Calibre library lives on a storage location
+                --     that lfs cannot traverse (e.g., SAF-only SD card).
+                do
+                    local ok_ds, DataStorage = pcall(require, "datastorage")
+                    if ok_ds then
+                        local base = DataStorage:getDataDir()
+                        local manual = base .. "/cache/smartcollections.metadata.calibre"
+                        if ok_lfs and lfs and lfs.attributes(manual, "mode") == "file" then
+                            local data, jerr = load_calibre_metadata_json(manual)
+                            if data and type(data) == "table" then
+                                books = self:normalizeFromCalibreJson(root, data)
+                                logger.dbg("SmartCollections.MetaIndex: loaded metadata from manual override", manual)
+                            else
+                                logger.warn("SmartCollections.MetaIndex: unable to load manual override metadata from", manual, jerr)
+                            end
+                        end
+                    end
+                end
+
+                -- 1f) Automatic discovery: look for `.metadata.calibre` /
+                --     `.calibre.metadata` around the home folder.
+                if not books then
+                    local meta_path, lib_root = find_calibre_metadata(root)
+                    if meta_path and lib_root then
+                        local data, jerr = load_calibre_metadata_json(meta_path)
+                        if data and type(data) == "table" then
+                            books = self:normalizeFromCalibreJson(lib_root, data)
+                            logger.dbg("SmartCollections.MetaIndex: loaded metadata from", meta_path)
+                        else
+                            logger.warn("SmartCollections.MetaIndex: unable to load calibre metadata from", meta_path, jerr)
+                        end
                     end
                 end
             end

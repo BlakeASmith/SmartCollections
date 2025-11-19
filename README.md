@@ -55,12 +55,18 @@ Smart Collections prefers Calibre metadata when available, but it is designed to
 It will read metadata from, in order of preference:
 
 1. **Standalone Calibre `.metadata.calibre` / `.calibre.metadata` JSON file**:
-   - Smart Collections starts from KOReader’s **home folder** (the file browser root the user configured, or the device’s default library root) and walks subfolders to look for a Calibre metadata export.
+   - Smart Collections starts from KOReader’s **home folder** (the file browser root the user configured, or the device’s default library root), first looks in that folder and its parents, then walks subfolders to look for a Calibre metadata export.
    - This works completely independently of Calibre Companion or KOReader’s Calibre metadata plugin; those are not required or consulted, and the metadata file may live on a different storage (e.g. SD card) than KOReader itself.
+   - If automatic discovery fails (for example due to Android storage permissions), you can manually copy your Calibre `metadata.calibre` file to `koreader/cache/smartcollections.metadata.calibre` on the device; Smart Collections will then treat that as the library metadata, using your KOReader home folder as the library root.
 2. **KOReader’s Calibre search cache** (`cache/calibre/books.dat`) as a very last resort for Calibre data, if that cache exists.
 3. **KOReader’s Read History** if no Calibre metadata is available at all (so you can still filter recent books by status/collections even without Calibre).
 
 For full functionality (especially custom columns), using KOReader with a Calibre library is strongly recommended.
+
+**Important:** the Calibre *device* integration used by KOReader (the “Smart device app” / wireless driver) often writes a stripped‑down `metadata.calibre` that omits `user_metadata` (custom columns). Smart Collections can only see custom columns if they are actually present in the metadata file, so you should:
+
+- Either connect your device as a normal USB device or use **Connect to folder** and export from Calibre so the full `metadata.calibre` (including `user_metadata`) is written.
+- Or manually copy a full `metadata.calibre` from your Calibre library into `koreader/cache/smartcollections.metadata.calibre` on the device as described above.
 
 ## Quick start: basic filter
 
