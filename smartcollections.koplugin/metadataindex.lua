@@ -1,4 +1,5 @@
 local logger = require("logger")
+local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
 
 local MetaIndex = {
     _books = nil,
@@ -57,6 +58,78 @@ function MetaIndex:invalidate()
     self.custom_index = {}
 end
 
+-- Recursively search for a Calibre metadata JSON file starting at `root_dir`.
+-- Returns (metadata_path, library_root_dir) or (nil, nil) if not found.
+local function find_calibre_metadata(root_dir)
+    if not ok_lfs or not lfs or not root_dir or root_dir == "" then
+        return nil, nil
+    end
+
+    local max_depth = 4
+    local queue = { { path = root_dir, depth = 0 } }
+
+    -- We skip some KOReader-internal directories that will never contain a
+    -- Calibre library to keep traversal cheap.
+    local skip = {
+        cache = true,
+        plugins = true,
+        ota = true,
+        screenshots = true,
+        history = true,
+        docsettings = true,
+        hashdocsettings = true,
+        settings = true,
+        clipboard = true,
+        styletweaks = true,
+    }
+
+    local function has_metadata(dir)
+        local meta1 = dir .. "/.metadata.calibre"
+        local meta2 = dir .. "/.calibre.metadata"
+        local attr1 = lfs.attributes(meta1, "mode")
+        if attr1 == "file" then
+            return meta1
+        end
+        local attr2 = lfs.attributes(meta2, "mode")
+        if attr2 == "file" then
+            return meta2
+        end
+        return nil
+    end
+
+    local head = 1
+    while head <= #queue do
+        local item = queue[head]
+        head = head + 1
+        local dir = item.path
+        local depth = item.depth
+
+        local meta_path = has_metadata(dir)
+        if meta_path then
+            return meta_path, dir
+        end
+
+        if depth < max_depth then
+            local ok_iter, iter, dir_obj, err = pcall(lfs.dir, dir)
+            if ok_iter and iter then
+                for entry in iter, dir_obj do
+                    if entry ~= "." and entry ~= ".." then
+                        local child = dir .. "/" .. entry
+                        local mode = lfs.attributes(child, "mode")
+                        if mode == "directory" and not skip[entry] then
+                            table.insert(queue, { path = child, depth = depth + 1 })
+                        end
+                    end
+                end
+            else
+                logger.dbg("SmartCollections.MetaIndex: unable to scan directory", dir, err)
+            end
+        end
+    end
+
+    return nil, nil
+end
+
 function MetaIndex:ensureLoaded()
     if self._books then
         return
@@ -64,52 +137,74 @@ function MetaIndex:ensureLoaded()
 
     local books
 
-    -- 1) Prefer Calibre Companion metadata cache when available.
-    local ok_cc, CC = pcall(require, "plugins.calibrecompanion.calibrecompanion")
-    if ok_cc and CC and type(CC.getMetadataCache) == "function" then
-        local raw = CC:getMetadataCache()
-        books = self:normalizeFromCalibreCompanion(raw)
-        logger.dbg("SmartCollections.MetaIndex: loaded metadata from Calibre Companion cache")
-    end
-
-    -- 2) If that failed or wasn't present, try to read Calibre library metadata directly
-    --    from `.metadata.calibre` JSON files.
-    if not books or #books == 0 then
-        local ok_ds, DataStorage = pcall(require, "datastorage")
-        local ok_persist, Persist = pcall(require, "persist")
+    -- 1) Primary source: Calibre `.metadata.calibre` / `.calibre.metadata`
+    --    discovered by walking from the user's KOReader home folder (file browser root).
+    do
         local ok_json, rapidjson = pcall(require, "rapidjson")
-        if ok_ds and ok_persist and ok_json then
-            local libs_cache = Persist:new{
-                path = DataStorage:getDataDir() .. "/cache/calibre/libraries.lua",
-            }
-            local libs, err = libs_cache:load()
-            if libs and type(libs) == "table" then
-                local collected = {}
-                for lib_path, enabled in pairs(libs) do
-                    if enabled and type(lib_path) == "string" then
-                        local meta_path = lib_path .. "/.metadata.calibre"
-                        local data, jerr = rapidjson.load(meta_path)
-                        if data and type(data) == "table" then
-                            local normalized = self:normalizeFromCalibreJson(lib_path, data)
-                            for _, b in ipairs(normalized) do
-                                table.insert(collected, b)
-                            end
-                        else
-                            logger.warn("SmartCollections.MetaIndex: unable to load metadata.calibre from", meta_path, jerr)
-                        end
+        if ok_json then
+            local root
+
+            -- 1a) User-configured home_dir, if available.
+            local ok_settings, G = pcall(function() return G_reader_settings end)
+            if ok_settings and G and type(G.readSetting) == "function" then
+                local home = G:readSetting("home_dir")
+                if type(home) == "string" and home ~= "" then
+                    root = home
+                end
+            end
+
+            -- 1b) Device.home_dir as a fallback (per-device default library root).
+            if (not root or root == "") then
+                local ok_dev, Device = pcall(require, "device")
+                if ok_dev and Device and type(Device.home_dir) == "string" and Device.home_dir ~= "" then
+                    root = Device.home_dir
+                end
+            end
+
+            -- 1c) File manager default dir as another fallback.
+            if (not root or root == "") then
+                local ok_fm, filemanagerutil = pcall(require, "apps/filemanager/filemanagerutil")
+                if ok_fm and filemanagerutil and type(filemanagerutil.getDefaultDir) == "function" then
+                    local ok_def, def = pcall(filemanagerutil.getDefaultDir)
+                    if ok_def and type(def) == "string" and def ~= "" then
+                        root = def
                     end
                 end
-                if #collected > 0 then
-                    books = collected
-                    logger.dbg("SmartCollections.MetaIndex: loaded metadata directly from metadata.calibre")
+            end
+
+            -- 1d) Last resort: KOReader data dir (for desktop/dev setups).
+            if not root or root == "" then
+                local ok_ds, DataStorage = pcall(require, "datastorage")
+                if ok_ds then
+                    local ok_root, res = pcall(function()
+                        if DataStorage.getFullDataDir then
+                            return DataStorage:getFullDataDir() or DataStorage:getDataDir()
+                        else
+                            return DataStorage:getDataDir()
+                        end
+                    end)
+                    if ok_root and type(res) == "string" and res ~= "" then
+                        root = res
+                    end
                 end
-            else
-                logger.warn("SmartCollections.MetaIndex: unable to load calibre libraries cache:", err)
+            end
+
+            if root then
+                local meta_path, lib_root = find_calibre_metadata(root)
+                if meta_path and lib_root then
+                    local data, jerr = rapidjson.load(meta_path)
+                    if data and type(data) == "table" then
+                        books = self:normalizeFromCalibreJson(lib_root, data)
+                        logger.dbg("SmartCollections.MetaIndex: loaded metadata from", meta_path)
+                    else
+                        logger.warn("SmartCollections.MetaIndex: unable to load calibre metadata from", meta_path, jerr)
+                    end
+                end
             end
         end
     end
 
-    -- 3) If that still failed, try the Calibre metadata search cache.
+    -- 2) Last-resort Calibre search cache (core KOReader cache file, no plugin dependency).
     if not books or #books == 0 then
         local ok_ds, DataStorage = pcall(require, "datastorage")
         local ok_persist, Persist = pcall(require, "persist")
@@ -132,25 +227,17 @@ function MetaIndex:ensureLoaded()
         end
     end
 
-    -- 4) Fallbacks when no Calibre metadata is available.
+    -- 3) Fallback when no Calibre metadata is available.
     if not books then
-        -- 3a) Generic metadata helper, if provided by another plugin.
-        local meta_ok, MetadataHelper = pcall(require, "metadatahelper")
-        if meta_ok and MetadataHelper and type(MetadataHelper.scanLibrary) == "function" then
-            local raw = MetadataHelper:scanLibrary()
-            books = self:normalizeFromKoreader(raw)
-            logger.dbg("SmartCollections.MetaIndex: loaded metadata via MetadataHelper scan")
+        -- 3a) Last-resort fallback: KOReader's ReadHistory so we at least
+        --     see books the user has opened.
+        local rh_ok, ReadHistory = pcall(require, "readhistory")
+        if rh_ok and ReadHistory and type(ReadHistory.hist) == "table" then
+            books = self:normalizeFromReadHistory(ReadHistory.hist)
+            logger.dbg("SmartCollections.MetaIndex: loaded metadata from ReadHistory")
         else
-            -- 3b) Last-resort fallback: KOReader's ReadHistory so we at least
-            --     see books the user has opened.
-            local rh_ok, ReadHistory = pcall(require, "readhistory")
-            if rh_ok and ReadHistory and type(ReadHistory.hist) == "table" then
-                books = self:normalizeFromReadHistory(ReadHistory.hist)
-                logger.dbg("SmartCollections.MetaIndex: loaded metadata from ReadHistory")
-            else
-                logger.warn("SmartCollections.MetaIndex: no metadata source available")
-                books = {}
-            end
+            logger.warn("SmartCollections.MetaIndex: no metadata source available")
+            books = {}
         end
     end
 
