@@ -41,12 +41,14 @@ Once enabled, Smart Collections integrates in three places:
 - **Tools → Smart Collections submenu**
   - `Tools → Smart Collections ▸`
     - `Smart Collections` — opens the filter dialog (same as above).
-    - `Smart Collections: settings` — choose which custom columns are filterable.
+    - `Smart Collections: settings` — configure rebuild policy and custom columns.
+    - `Smart Collections: refresh now` — force smart collections rebuild now.
     - `Smart Collections: show custom columns` — debug view of detected Calibre custom columns.
 
 - **Dispatcher actions (for gestures/hotkeys/toolbar patches)**
   - `smartcollections_filter` → opens the filter dialog.
   - `smartcollections_settings` → opens the Smart Collections settings screen.
+  - `smartcollections_rebuild` → forces an immediate smart collections rebuild.
 
 ## Metadata sources and requirements
 
@@ -128,6 +130,13 @@ You can pick which columns are filterable under:
 
 - `Tools → Smart Collections ▸ Smart Collections: settings`
 
+Rebuild policy is also configured there. Available modes:
+
+- `Daily` — rebuild once per day.
+- `On metadata change` — rebuild when metadata source files change.
+- `Daily + metadata change` — rebuild on either condition.
+- `Manual only` — never rebuild automatically; use `refresh now`.
+
 Then, in **More filters → Custom columns…**, you can define per‑column rules.
 
 For each enabled column:
@@ -170,7 +179,7 @@ Behavior:
 - Static collections behave like any other KOReader collection.
 - Smart collections:
   - Store both the filter definition and the last generated path list.
-  - Are automatically rebuilt on KOReader startup and whenever Smart Collections runs its rebuild hook.
+  - Are checked at startup and rebuilt according to your configured rebuild policy.
   - Are written into KOReader’s regular collections so they look like normal shelves.
 
 Deleting a smart collection from KOReader’s standard collections menu also removes its saved filter, so it will not be recreated.
@@ -186,7 +195,7 @@ When viewing results:
 
 ## Dispatcher integration (gestures, hotkeys, custom buttons)
 
-Smart Collections exposes two Dispatcher actions you can bind via:
+Smart Collections exposes Dispatcher actions you can bind via:
 
 - `Tools → Taps and gestures → Gesture manager`
 - Hotkey plugins
@@ -200,7 +209,11 @@ Actions:
 
 - `smartcollections_settings`
   - Category: `general=true`, `filemanager=true`.
-  - Opens the Smart Collections settings menu (custom columns configuration).
+  - Opens the Smart Collections settings menu.
+
+- `smartcollections_rebuild`
+  - Category: `general=true`, `filemanager=true`.
+  - Forces an immediate smart collections rebuild.
 
 Example (gesture):
 

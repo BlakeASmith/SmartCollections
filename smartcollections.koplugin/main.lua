@@ -4,6 +4,7 @@ behaviour expected by the plugin loader with our lightweight init.lua table.
 --]]--
 
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local UIManager = require("ui/uimanager")
 local _ = require("gettext")
 
 local core = require("init")
@@ -29,9 +30,15 @@ function SmartCollections:init()
         print("[SmartCollections] skipping register, ui/menu/menu_item missing")
     end
 
-    -- Auto-update smart collections once on startup.
-    if core.rebuildSmartCollections then
-        core:rebuildSmartCollections()
+    -- Defer startup check so KOReader can finish showing the UI first.
+    if type(core.maybeRebuildSmartCollections) == "function" then
+        UIManager:scheduleIn(1, function()
+            core:maybeRebuildSmartCollections({ interactive = false })
+        end)
+    elseif type(core.rebuildSmartCollections) == "function" then
+        UIManager:scheduleIn(1, function()
+            core:rebuildSmartCollections()
+        end)
     end
 end
 
@@ -46,6 +53,17 @@ end
 function SmartCollections:onSmartCollectionsSettingsOpen()
     if core.openSettings then
         core:openSettings(self.ui)
+    end
+end
+
+function SmartCollections:onSmartCollectionsRebuild()
+    if type(core.maybeRebuildSmartCollections) == "function" then
+        core:maybeRebuildSmartCollections({
+            force = true,
+            interactive = true,
+        })
+    elseif type(core.rebuildSmartCollections) == "function" then
+        core:rebuildSmartCollections()
     end
 end
 
@@ -70,8 +88,24 @@ function SmartCollections:addToMainMenu(menu_items)
         end,
     }
 
-    -- Submenu under More tools: settings & debug helpers.
+    -- Submenu under More tools: refresh, settings & debug helpers.
     local sub_items = {}
+    if core.refresh_item then
+        table.insert(sub_items, {
+            text = core.refresh_item.text,
+            callback = function()
+                if type(core.maybeRebuildSmartCollections) == "function" then
+                    core:maybeRebuildSmartCollections({
+                        force = true,
+                        interactive = true,
+                    })
+                elseif type(core.rebuildSmartCollections) == "function" then
+                    core:rebuildSmartCollections()
+                end
+            end,
+        })
+    end
+
     if core.settings_item then
         table.insert(sub_items, {
             text = core.settings_item.text,

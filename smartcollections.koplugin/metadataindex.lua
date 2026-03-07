@@ -51,6 +51,83 @@ local function split_hier(val)
     return parts
 end
 
+local function get_data_dir()
+    local ok_ds, DataStorage = pcall(require, "datastorage")
+    if not ok_ds or not DataStorage then
+        return nil
+    end
+    local ok_dir, dir = pcall(function()
+        return DataStorage:getDataDir()
+    end)
+    if ok_dir and type(dir) == "string" and dir ~= "" then
+        return dir
+    end
+    return nil
+end
+
+local function detect_library_root()
+    local root
+
+    -- 1) User-configured home_dir.
+    local ok_settings, G = pcall(function() return G_reader_settings end)
+    if ok_settings and G and type(G.readSetting) == "function" then
+        local home = G:readSetting("home_dir")
+        if type(home) == "string" and home ~= "" then
+            root = home
+        end
+    end
+
+    -- 2) Device default library root.
+    if not root or root == "" then
+        local ok_dev, Device = pcall(require, "device")
+        if ok_dev and Device and type(Device.home_dir) == "string" and Device.home_dir ~= "" then
+            root = Device.home_dir
+        end
+    end
+
+    -- 3) File manager default dir.
+    if not root or root == "" then
+        local ok_fm, filemanagerutil = pcall(require, "apps/filemanager/filemanagerutil")
+        if ok_fm and filemanagerutil and type(filemanagerutil.getDefaultDir) == "function" then
+            local ok_def, def = pcall(filemanagerutil.getDefaultDir)
+            if ok_def and type(def) == "string" and def ~= "" then
+                root = def
+            end
+        end
+    end
+
+    -- 4) Last resort: KOReader data dir.
+    if not root or root == "" then
+        local ok_ds, DataStorage = pcall(require, "datastorage")
+        if ok_ds then
+            local ok_root, res = pcall(function()
+                if DataStorage.getFullDataDir then
+                    return DataStorage:getFullDataDir() or DataStorage:getDataDir()
+                else
+                    return DataStorage:getDataDir()
+                end
+            end)
+            if ok_root and type(res) == "string" and res ~= "" then
+                root = res
+            end
+        end
+    end
+
+    return root
+end
+
+local function get_file_fingerprint(prefix, path)
+    if not ok_lfs or not lfs or not path or path == "" then
+        return nil
+    end
+    if lfs.attributes(path, "mode") ~= "file" then
+        return nil
+    end
+    local size = lfs.attributes(path, "size") or 0
+    local mtime = lfs.attributes(path, "modification") or 0
+    return string.format("%s|%s|%s|%s", prefix, path, tostring(size), tostring(mtime))
+end
+
 function MetaIndex:invalidate()
     self._books = nil
     self._columns = {}
@@ -291,6 +368,39 @@ function MetaIndex:ensureLoaded()
     end
 
     self._books = books or {}
+end
+
+-- Lightweight source fingerprint so callers can decide if a rebuild is needed
+-- without parsing the full metadata set.
+function MetaIndex:getSourceFingerprint()
+    local data_dir = get_data_dir()
+    local root = detect_library_root()
+
+    if data_dir then
+        local manual = data_dir .. "/cache/smartcollections.metadata.calibre"
+        local fp = get_file_fingerprint("manual", manual)
+        if fp then
+            return fp
+        end
+    end
+
+    if root then
+        local meta_path = find_calibre_metadata(root)
+        local fp = get_file_fingerprint("calibre", meta_path)
+        if fp then
+            return fp
+        end
+    end
+
+    if data_dir then
+        local cache = data_dir .. "/cache/calibre/books.dat"
+        local fp = get_file_fingerprint("calibre_cache", cache)
+        if fp then
+            return fp
+        end
+    end
+
+    return "none"
 end
 
 function MetaIndex:normalizeFromCalibreCompanion(raw_list)

@@ -7,6 +7,7 @@ local FilterUI = require("filterui")
 local MetaIndex = require("metadataindex")
 local ResultsView = require("resultsview")
 local SmartManager = require("smartmanager")
+local SmartSettings = require("smartsettings")
 
 local Plugin = {
     name = "Smart Collections",
@@ -32,6 +33,31 @@ Dispatcher:registerAction("smartcollections_settings", {
     filemanager = true,
 })
 
+Dispatcher:registerAction("smartcollections_rebuild", {
+    category = "none",
+    event = "SmartCollectionsRebuild",
+    title = _("Smart Collections refresh"),
+    general = true,
+    filemanager = true,
+})
+
+local function today_key()
+    return os.date("%Y-%m-%d")
+end
+
+local function source_supports_change_detection(fp)
+    return type(fp) == "string"
+        and (fp:sub(1, 7) == "manual|" or fp:sub(1, 8) == "calibre|" or fp:sub(1, 14) == "calibre_cache|")
+end
+
+local function should_check_day(policy)
+    return policy == "daily" or policy == "both"
+end
+
+local function should_check_metadata(policy)
+    return policy == "metadata" or policy == "both"
+end
+
 function Plugin:init()
     print("[SmartCollections] init.lua init() running")
     self.menu_item = {
@@ -46,6 +72,9 @@ function Plugin:init()
     self.settings_item = {
         text = _("Smart Collections: settings"),
     }
+    self.refresh_item = {
+        text = _("Smart Collections: refresh now"),
+    }
 end
 
 -- Entry point from the FileManager UI.
@@ -58,14 +87,20 @@ function Plugin:run(ui)
 end
 
 -- Rebuild all smart collections by re-running their saved filters.
-function Plugin:rebuildSmartCollections()
+function Plugin:rebuildSmartCollections(opts)
+    opts = opts or {}
     local defs = SmartManager:get_definitions()
     if not defs or next(defs) == nil then
-        return
+        return { rebuilt = 0, total = 0 }
     end
+
+    local source_fp = opts.source_fingerprint or MetaIndex:getSourceFingerprint() or "none"
+    local rebuilt = 0
+    local total = 0
 
     MetaIndex:invalidate()
     for name, def in pairs(defs) do
+        total = total + 1
         local ok, books = pcall(function()
             return MetaIndex:filterBooks(def.filters or {})
         end)
@@ -79,9 +114,74 @@ function Plugin:rebuildSmartCollections()
             if #paths > 0 then
                 SmartManager:save_static_collection(name, paths)
                 SmartManager:save_smart_definition(name, def.filters or {}, paths)
+                rebuilt = rebuilt + 1
             end
         end
     end
+
+    SmartSettings:save_rebuild_state({
+        last_rebuild_day = today_key(),
+        last_source_fingerprint = source_fp,
+        last_rebuild_time = os.time(),
+    })
+
+    return { rebuilt = rebuilt, total = total }
+end
+
+function Plugin:maybeRebuildSmartCollections(opts)
+    opts = opts or {}
+    local force = opts.force == true
+    local interactive = opts.interactive == true
+
+    local defs = SmartManager:get_definitions()
+    if not defs or next(defs) == nil then
+        if interactive then
+            UIManager:show(InfoMessage:new{
+                text = _("Smart Collections: no saved smart collections."),
+            })
+        end
+        return false, "no_definitions"
+    end
+
+    local policy = SmartSettings:get_rebuild_policy()
+    if not force and policy == "manual" then
+        if interactive then
+            UIManager:show(InfoMessage:new{
+                text = _("Smart Collections: automatic rebuild is disabled (manual only)."),
+            })
+        end
+        return false, "manual_policy"
+    end
+
+    local state = SmartSettings:get_rebuild_state()
+    local source_fp = MetaIndex:getSourceFingerprint() or "none"
+    local due_to_day = should_check_day(policy) and state.last_rebuild_day ~= today_key()
+    local due_to_source = should_check_metadata(policy)
+        and source_supports_change_detection(source_fp)
+        and state.last_source_fingerprint ~= source_fp
+
+    if force or due_to_day or due_to_source then
+        local result = self:rebuildSmartCollections({
+            source_fingerprint = source_fp,
+        })
+        if interactive then
+            UIManager:show(InfoMessage:new{
+                text = string.format(
+                    _("Smart Collections: rebuild complete (%d/%d)."),
+                    result.rebuilt or 0,
+                    result.total or 0
+                ),
+            })
+        end
+        return true, force and "manual" or (due_to_source and "source_changed" or "daily")
+    end
+
+    if interactive then
+        UIManager:show(InfoMessage:new{
+            text = _("Smart Collections: already up to date."),
+        })
+    end
+    return false, "up_to_date"
 end
 
 function Plugin:showCustomColumns()
