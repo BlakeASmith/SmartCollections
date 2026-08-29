@@ -20,7 +20,7 @@ local function open_custom_columns_menu()
     local cols = MetaIndex:getCustomColumns() or {}
     if #cols == 0 then
         UIManager:show(InfoMessage:new{
-            text = _("No Calibre custom columns detected in metadata."),
+            text = MetaIndex:getNoCustomColumnsMessage(),
         })
         return
     end

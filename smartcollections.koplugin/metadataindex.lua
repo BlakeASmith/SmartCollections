@@ -1,11 +1,21 @@
 local logger = require("logger")
+local _ = require("gettext")
 local ok_lfs, lfs = pcall(require, "libs/libkoreader-lfs")
+
+local METADATA_FILENAMES = {
+    "metadata.calibre",
+    ".metadata.calibre",
+    ".calibre.metadata",
+}
 
 local MetaIndex = {
     _books = nil,
     _columns = {},
     tag_index = {},
     custom_index = {},
+    _meta_source = nil,
+    _meta_path = nil,
+    _meta_stripped = false,
 }
 
 local function trim(s)
@@ -133,15 +143,158 @@ function MetaIndex:invalidate()
     self._columns = {}
     self.tag_index = {}
     self.custom_index = {}
+    self._meta_source = nil
+    self._meta_path = nil
+    self._meta_stripped = false
 end
 
--- Recursively search for a Calibre metadata JSON file starting at `root_dir`.
+local function find_metadata_in_dir(dir)
+    if not ok_lfs or not lfs or not dir or dir == "" then
+        return nil, nil
+    end
+    for _, name in ipairs(METADATA_FILENAMES) do
+        local path = dir .. "/" .. name
+        if lfs.attributes(path, "mode") == "file" then
+            return path, dir
+        end
+    end
+    return nil, nil
+end
+
+local function resolve_column_name(key, meta)
+    if type(meta) == "table" then
+        if type(meta.label) == "string" and meta.label ~= "" then
+            return meta.label
+        end
+        if type(meta.name) == "string" and meta.name ~= "" then
+            return meta.name
+        end
+        if type(meta.search_terms) == "table" then
+            for _, term in ipairs(meta.search_terms) do
+                if type(term) == "string" and term ~= "" and not term:match("^#") then
+                    return term
+                end
+            end
+            if type(meta.search_terms[1]) == "string" and meta.search_terms[1] ~= "" then
+                return meta.search_terms[1]:gsub("^#", "")
+            end
+        end
+    end
+    if type(key) == "string" then
+        return key:gsub("^#", "")
+    end
+    return key
+end
+
+local function normalize_custom_value(val)
+    if val == nil then
+        return nil
+    end
+    if type(val) == "table" then
+        local collected = {}
+        local has_array = false
+        for _, part in ipairs(val) do
+            has_array = true
+            local cleaned = trim(tostring(part))
+            if cleaned ~= "" then
+                table.insert(collected, cleaned)
+            end
+        end
+        if not has_array then
+            for _, part in pairs(val) do
+                if type(part) == "string" or type(part) == "number" then
+                    local cleaned = trim(tostring(part))
+                    if cleaned ~= "" then
+                        table.insert(collected, cleaned)
+                    end
+                end
+            end
+        end
+        if #collected == 0 then
+            return nil
+        end
+        return table.concat(collected, ",")
+    end
+    local cleaned = trim(tostring(val))
+    if cleaned == "" then
+        return nil
+    end
+    return cleaned
+end
+
+local function register_custom_column(self, colname, val, datatype)
+    if not colname or colname == "" then
+        return
+    end
+    self._columns[colname] = self._columns[colname] or { hierarchical = false, numeric = false }
+    if datatype then
+        self._columns[colname].datatype = datatype
+        if datatype == "int" or datatype == "float" or datatype == "rating" then
+            self._columns[colname].numeric = true
+        end
+    end
+    if type(val) == "string" and val ~= "" then
+        if val:find("%.") then
+            self._columns[colname].hierarchical = true
+        end
+        if not self._columns[colname].numeric then
+            local cleaned = val:gsub("[,%s]", "")
+            if tonumber(cleaned) then
+                self._columns[colname].numeric = true
+            end
+        end
+    end
+end
+
+local function extract_user_metadata_columns(self, book, user_metadata)
+    if type(user_metadata) ~= "table" then
+        return
+    end
+    for key, meta in pairs(user_metadata) do
+        if type(meta) == "table" then
+            local colname = resolve_column_name(key, meta)
+            local datatype = type(meta.datatype) == "string" and meta.datatype or nil
+            register_custom_column(self, colname, nil, datatype)
+            local val = normalize_custom_value(meta["#value#"])
+            if not val then
+                val = normalize_custom_value(meta["#extra#"])
+            end
+            if val then
+                book.calibre_custom[colname] = val
+                register_custom_column(self, colname, val, datatype)
+            end
+        end
+    end
+end
+
+-- Search for a Calibre metadata JSON file starting at `root_dir`.
+-- Walks parent directories first, then subfolders.
 -- Returns (metadata_path, library_root_dir) or (nil, nil) if not found.
 local function find_calibre_metadata(root_dir)
     if not ok_lfs or not lfs or not root_dir or root_dir == "" then
         return nil, nil
     end
 
+    -- 1) Walk up from the starting directory (common when home_dir is a subfolder).
+    do
+        local dir = root_dir:gsub("/+$", "")
+        local up_depth = 0
+        local max_up = 8
+        while dir and dir ~= "" and up_depth <= max_up do
+            local meta_path, lib_root = find_metadata_in_dir(dir)
+            if meta_path then
+                return meta_path, lib_root
+            end
+            local parent = dir:match("(.+)/[^/]+$")
+            if not parent or parent == dir then
+                break
+            end
+            dir = parent
+            up_depth = up_depth + 1
+        end
+    end
+
+    -- 2) Walk down into subfolders.
     local max_depth = 4
     local queue = { { path = root_dir, depth = 0 } }
 
@@ -160,20 +313,6 @@ local function find_calibre_metadata(root_dir)
         styletweaks = true,
     }
 
-    local function has_metadata(dir)
-        local meta1 = dir .. "/.metadata.calibre"
-        local meta2 = dir .. "/.calibre.metadata"
-        local attr1 = lfs.attributes(meta1, "mode")
-        if attr1 == "file" then
-            return meta1
-        end
-        local attr2 = lfs.attributes(meta2, "mode")
-        if attr2 == "file" then
-            return meta2
-        end
-        return nil
-    end
-
     local head = 1
     while head <= #queue do
         local item = queue[head]
@@ -181,9 +320,9 @@ local function find_calibre_metadata(root_dir)
         local dir = item.path
         local depth = item.depth
 
-        local meta_path = has_metadata(dir)
+        local meta_path, lib_root = find_metadata_in_dir(dir)
         if meta_path then
-            return meta_path, dir
+            return meta_path, lib_root
         end
 
         if depth < max_depth then
@@ -236,7 +375,12 @@ function MetaIndex:ensureLoaded()
         return
     end
 
+    self._meta_source = nil
+    self._meta_path = nil
+    self._meta_stripped = false
+
     local books
+    local saw_user_metadata = false
 
     -- 1) Primary source: Calibre `.metadata.calibre` / `.calibre.metadata`
     --    discovered by walking from the user's KOReader home folder (file browser root).
@@ -304,6 +448,14 @@ function MetaIndex:ensureLoaded()
                             local data, jerr = load_calibre_metadata_json(manual)
                             if data and type(data) == "table" then
                                 books = self:normalizeFromCalibreJson(root, data)
+                                self._meta_source = "manual"
+                                self._meta_path = manual
+                                for _, item in ipairs(data) do
+                                    if type(item.user_metadata) == "table" and next(item.user_metadata) then
+                                        saw_user_metadata = true
+                                        break
+                                    end
+                                end
                                 logger.dbg("SmartCollections.MetaIndex: loaded metadata from manual override", manual)
                             else
                                 logger.warn("SmartCollections.MetaIndex: unable to load manual override metadata from", manual, jerr)
@@ -320,6 +472,14 @@ function MetaIndex:ensureLoaded()
                         local data, jerr = load_calibre_metadata_json(meta_path)
                         if data and type(data) == "table" then
                             books = self:normalizeFromCalibreJson(lib_root, data)
+                            self._meta_source = "calibre_json"
+                            self._meta_path = meta_path
+                            for _, item in ipairs(data) do
+                                if type(item.user_metadata) == "table" and next(item.user_metadata) then
+                                    saw_user_metadata = true
+                                    break
+                                end
+                            end
                             logger.dbg("SmartCollections.MetaIndex: loaded metadata from", meta_path)
                         else
                             logger.warn("SmartCollections.MetaIndex: unable to load calibre metadata from", meta_path, jerr)
@@ -345,6 +505,8 @@ function MetaIndex:ensureLoaded()
                 local raw, err = cache:load()
                 if raw then
                     books = self:normalizeFromCalibreCompanion(raw)
+                    self._meta_source = "calibre_cache"
+                    self._meta_path = cache_path
                     logger.dbg("SmartCollections.MetaIndex: loaded metadata from Calibre search cache")
                 else
                     logger.warn("SmartCollections.MetaIndex: failed to load Calibre cache:", err)
@@ -360,11 +522,19 @@ function MetaIndex:ensureLoaded()
         local rh_ok, ReadHistory = pcall(require, "readhistory")
         if rh_ok and ReadHistory and type(ReadHistory.hist) == "table" then
             books = self:normalizeFromReadHistory(ReadHistory.hist)
+            self._meta_source = "readhistory"
             logger.dbg("SmartCollections.MetaIndex: loaded metadata from ReadHistory")
         else
             logger.warn("SmartCollections.MetaIndex: no metadata source available")
             books = {}
         end
+    end
+
+    if self._meta_source == "calibre_json" and books and #books > 0 and not saw_user_metadata then
+        self._meta_stripped = true
+    end
+    if self._meta_source == "manual" and books and #books > 0 and not saw_user_metadata then
+        self._meta_stripped = true
     end
 
     self._books = books or {}
@@ -507,46 +677,7 @@ function MetaIndex:normalizeFromCalibreJson(library_path, raw_list)
             }
 
             -- Extract custom columns from user_metadata entries.
-            if type(item.user_metadata) == "table" then
-                for key, meta in pairs(item.user_metadata) do
-                    if type(meta) == "table" then
-                        local colname = key
-                        local datatype = type(meta.datatype) == "string" and meta.datatype or nil
-                        if type(meta.search_terms) == "table" and meta.search_terms[1] then
-                            colname = meta.search_terms[1]
-                        end
-                        local val = meta["#value#"] or meta["#extra#"]
-                        if val ~= nil then
-                            if type(val) == "table" then
-                                local collected = {}
-                                for _, part in pairs(val) do
-                                    table.insert(collected, tostring(part))
-                                end
-                                val = table.concat(collected, ",")
-                            else
-                                val = tostring(val)
-                            end
-                            book.calibre_custom[colname] = val
-                            self._columns[colname] = self._columns[colname] or { hierarchical = false, numeric = false }
-                            if datatype then
-                                self._columns[colname].datatype = datatype
-                                if datatype == "int" or datatype == "float" or datatype == "rating" then
-                                    self._columns[colname].numeric = true
-                                end
-                            end
-                            if val:find("%.") then
-                                self._columns[colname].hierarchical = true
-                            end
-                            if not self._columns[colname].numeric then
-                                local cleaned = val:gsub("[,%s]", "")
-                                if tonumber(cleaned) then
-                                    self._columns[colname].numeric = true
-                                end
-                            end
-                        end
-                    end
-                end
-            end
+            extract_user_metadata_columns(self, book, item.user_metadata)
 
             self:indexBook(book)
             self:enrichWithKoreaderMetadata(book)
@@ -775,6 +906,53 @@ function MetaIndex:getTopTags(limit, books)
         table.insert(top, counts[i].tag)
     end
     return top
+end
+
+function MetaIndex:getMetadataDiagnostics()
+    self:ensureLoaded()
+    local column_count = 0
+    for _name in pairs(self._columns or {}) do
+        column_count = column_count + 1
+    end
+    return {
+        source = self._meta_source,
+        path = self._meta_path,
+        stripped = self._meta_stripped,
+        book_count = #(self._books or {}),
+        column_count = column_count,
+    }
+end
+
+function MetaIndex:getNoCustomColumnsMessage()
+    self:ensureLoaded()
+    local diag = self:getMetadataDiagnostics()
+    if diag.stripped then
+        return _(
+            "No Calibre custom columns detected. The metadata file on your device appears to have been stripped of custom columns (this often happens after KOReader's Calibre plugin processes the library).\n\n"
+            .. "Copy the full metadata.calibre from your Calibre library on your computer to:\n"
+            .. "koreader/cache/smartcollections.metadata.calibre\n\n"
+            .. "Then restart KOReader. For fanfic-organizer libraries, look for the collections column (label: collections)."
+        )
+    end
+    if diag.source == "readhistory" then
+        return _(
+            "No Calibre custom columns detected. Smart Collections could not find a Calibre metadata file and is only seeing books from your reading history.\n\n"
+            .. "Set KOReader's home folder to your Calibre library root, or copy metadata.calibre to koreader/cache/smartcollections.metadata.calibre."
+        )
+    end
+    if diag.source == "calibre_cache" then
+        return _(
+            "No Calibre custom columns detected. Smart Collections fell back to KOReader's Calibre search cache, which does not include custom columns.\n\n"
+            .. "Copy the full metadata.calibre from your Calibre library to koreader/cache/smartcollections.metadata.calibre."
+        )
+    end
+    if diag.book_count == 0 then
+        return _(
+            "No Calibre custom columns detected. No books were found in the metadata source.\n\n"
+            .. "Check that KOReader's home folder points at your Calibre library, or copy metadata.calibre to koreader/cache/smartcollections.metadata.calibre."
+        )
+    end
+    return _("No Calibre custom columns detected in metadata.")
 end
 
 function MetaIndex:getCustomColumns()

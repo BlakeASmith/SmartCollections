@@ -65,10 +65,20 @@ It will read metadata from, in order of preference:
 
 For full functionality (especially custom columns), using KOReader with a Calibre library is strongly recommended.
 
-**Important:** the Calibre *device* integration used by KOReader (the “Smart device app” / wireless driver) often writes a stripped‑down `metadata.calibre` that omits `user_metadata` (custom columns). Smart Collections can only see custom columns if they are actually present in the metadata file, so you should:
+**Important:** the Calibre *device* integration used by KOReader (the “Smart device app” / wireless driver) often writes a stripped‑down `metadata.calibre` that omits `user_metadata` (custom columns). KOReader's built-in Calibre plugin may also strip custom columns from the on-device metadata file after it processes the library. Smart Collections can only see custom columns if they are actually present in the metadata file, so you should:
 
-- Either connect your device as a normal USB device or use **Connect to folder** and export from Calibre so the full `metadata.calibre` (including `user_metadata`) is written.
+- Either connect your device as a normal USB device or use **Connect to folder** and export from Calibre so the full `metadata.calibre` (including `user_metadata`) is written — then avoid letting KOReader's Calibre plugin rewrite the metadata file, or re-copy it after.
 - Or manually copy a full `metadata.calibre` from your Calibre library into `koreader/cache/smartcollections.metadata.calibre` on the device as described above.
+
+### fanfic-organizer
+
+If you use [fanfic-organizer](https://github.com/BlakeASmith/fanfic-organizer) to manage your library, it creates a multi-value custom column with lookup `#collections` and label `collections`. Smart Collections will show this as **collections** in the custom columns list. To filter by it:
+
+1. Ensure full Calibre metadata (with `user_metadata`) is available on the device (see above).
+2. Open `Tools → Smart Collections → Smart Collections: settings → Custom columns` and enable **collections**.
+3. In the filter dialog, use **More filters → Custom columns…** and set include/exclude rules for your collection names.
+
+Note: **More filters → Collections…** filters KOReader's own collections (shelves), not fanfic-organizer's Calibre Collections column. Use **Custom columns…** for the latter.
 
 ## Quick start: basic filter
 
