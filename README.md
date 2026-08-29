@@ -15,6 +15,8 @@ This plugin is self‑contained and does not modify KOReader’s core files.
 
 ## Installation
 
+### KOReader plugin
+
 1. Download or clone this plugin so that you have a folder named:
 
    - `smartcollections.koplugin/`
@@ -29,6 +31,40 @@ This plugin is self‑contained and does not modify KOReader’s core files.
 4. In KOReader, go to:
 
    - `Tools → Plugin management` and ensure **Smart Collections** is enabled if needed.
+
+### Calibre plugin (recommended — automatic metadata sync)
+
+To avoid manually copying `metadata.calibre` to the Kobo, install the companion **Smart Collections Metadata Sync** Calibre plugin. It runs when your Kobo is connected over USB and writes full metadata (including fanfic-organizer custom columns like `collections`) to the path Smart Collections reads on the device.
+
+1. Build the plugin zip (or download it from a release, when available):
+
+   ```bash
+   python makeplugin.py zip
+   ```
+
+2. In Calibre: **Preferences → Plugins → Load plugin from file** → choose `SmartCollectionsSync.zip`.
+
+3. Restart Calibre.
+
+4. Connect the Kobo over USB and let Calibre open it as usual.
+
+5. The plugin deploys automatically after the device finishes syncing. You can also run it manually from the toolbar: **Smart Collections metadata**.
+
+**What it does:** writes `smartcollections.metadata.calibre` to `.adds/koreader/cache/` on the Kobo (KOReader’s default install location). That file includes all Calibre custom columns from your open library for books currently on the device — including fanfic-organizer’s **collections**, **fandom**, **relationships**, etc.
+
+**Typical workflow with fanfic-organizer + Kobo:**
+
+1. Manage your library in Calibre with fanfic-organizer (recompute collections, etc.).
+2. Connect the Kobo via USB and send/sync books as you normally would.
+3. The Calibre plugin deploys metadata automatically.
+4. On the Kobo, open KOReader → **Tools → Smart Collections → show custom columns** to verify `collections` appears.
+5. Enable **collections** in Smart Collections settings, then filter via **More filters → Custom columns…**.
+
+Plugin settings (Calibre → Preferences → Plugins → Smart Collections Metadata Sync → Customize plugin):
+
+- **Deploy automatically when a device is connected** — on by default.
+- **KOReader folder on device** — default `.adds/koreader` (standard Kobo + KOReader install).
+
 
 ## Where to find it in KOReader
 
@@ -60,15 +96,27 @@ It will read metadata from, in order of preference:
    - Smart Collections starts from KOReader’s **home folder** (the file browser root the user configured, or the device’s default library root), first looks in that folder and its parents, then walks subfolders to look for a Calibre metadata export.
    - This works completely independently of Calibre Companion or KOReader’s Calibre metadata plugin; those are not required or consulted, and the metadata file may live on a different storage (e.g. SD card) than KOReader itself.
    - If automatic discovery fails (for example due to Android storage permissions), you can manually copy your Calibre `metadata.calibre` file to `koreader/cache/smartcollections.metadata.calibre` on the device; Smart Collections will then treat that as the library metadata, using your KOReader home folder as the library root.
+   - **Important:** the override filename must be exactly `smartcollections.metadata.calibre` (inside the `koreader/cache/` folder). Copying `metadata.calibre` into your book library folder is not the same thing.
+   - Use **Tools → Smart Collections → show custom columns** to see diagnostics: which file was loaded, how many books were found, and whether custom columns are present.
 2. **KOReader’s Calibre search cache** (`cache/calibre/books.dat`) as a very last resort for Calibre data, if that cache exists.
 3. **KOReader’s Read History** if no Calibre metadata is available at all (so you can still filter recent books by status/collections even without Calibre).
 
 For full functionality (especially custom columns), using KOReader with a Calibre library is strongly recommended.
 
-**Important:** the Calibre *device* integration used by KOReader (the “Smart device app” / wireless driver) often writes a stripped‑down `metadata.calibre` that omits `user_metadata` (custom columns). Smart Collections can only see custom columns if they are actually present in the metadata file, so you should:
+**Important:** the Calibre *device* integration used by KOReader (the “Smart device app” / wireless driver) often writes a stripped‑down `metadata.calibre` that omits `user_metadata` (custom columns). KOReader's built-in Calibre plugin may also strip custom columns from the on-device metadata file after it processes the library. Smart Collections can only see custom columns if they are actually present in the metadata file, so you should:
 
-- Either connect your device as a normal USB device or use **Connect to folder** and export from Calibre so the full `metadata.calibre` (including `user_metadata`) is written.
+- Either connect your device as a normal USB device or use **Connect to folder** and export from Calibre so the full `metadata.calibre` (including `user_metadata`) is written — then avoid letting KOReader's Calibre plugin rewrite the metadata file, or re-copy it after.
 - Or manually copy a full `metadata.calibre` from your Calibre library into `koreader/cache/smartcollections.metadata.calibre` on the device as described above.
+
+### fanfic-organizer
+
+If you use [fanfic-organizer](https://github.com/BlakeASmith/fanfic-organizer) to manage your library, it creates a multi-value custom column with lookup `#collections` and label `collections`. Smart Collections will show this as **collections** in the custom columns list. To filter by it:
+
+1. Ensure full Calibre metadata (with `user_metadata`) is available on the device (see above).
+2. Open `Tools → Smart Collections → Smart Collections: settings → Custom columns` and enable **collections**.
+3. In the filter dialog, use **More filters → Custom columns…** and set include/exclude rules for your collection names.
+
+Note: **More filters → Collections…** filters KOReader's own collections (shelves), not fanfic-organizer's Calibre Collections column. Use **Custom columns…** for the latter.
 
 ## Quick start: basic filter
 

@@ -200,9 +200,10 @@ function Plugin:showCustomColumns()
     end
     local msg
     if #lines == 0 then
-        msg = _("No Calibre custom columns detected in metadata.")
+        msg = MetaIndex:getNoCustomColumnsMessage()
     else
         msg = _("Calibre custom columns detected:\n") .. table.concat(lines, "\n")
+        msg = msg .. "\n\n" .. MetaIndex:getMetadataDiagnosticsMessage()
     end
     UIManager:show(InfoMessage:new{
         text = msg,
