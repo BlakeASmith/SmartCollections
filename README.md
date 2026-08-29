@@ -60,6 +60,8 @@ It will read metadata from, in order of preference:
    - Smart Collections starts from KOReader’s **home folder** (the file browser root the user configured, or the device’s default library root), first looks in that folder and its parents, then walks subfolders to look for a Calibre metadata export.
    - This works completely independently of Calibre Companion or KOReader’s Calibre metadata plugin; those are not required or consulted, and the metadata file may live on a different storage (e.g. SD card) than KOReader itself.
    - If automatic discovery fails (for example due to Android storage permissions), you can manually copy your Calibre `metadata.calibre` file to `koreader/cache/smartcollections.metadata.calibre` on the device; Smart Collections will then treat that as the library metadata, using your KOReader home folder as the library root.
+   - **Important:** the override filename must be exactly `smartcollections.metadata.calibre` (inside the `koreader/cache/` folder). Copying `metadata.calibre` into your book library folder is not the same thing.
+   - Use **Tools → Smart Collections → show custom columns** to see diagnostics: which file was loaded, how many books were found, and whether custom columns are present.
 2. **KOReader’s Calibre search cache** (`cache/calibre/books.dat`) as a very last resort for Calibre data, if that cache exists.
 3. **KOReader’s Read History** if no Calibre metadata is available at all (so you can still filter recent books by status/collections even without Calibre).
 

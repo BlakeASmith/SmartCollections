@@ -203,6 +203,7 @@ function Plugin:showCustomColumns()
         msg = MetaIndex:getNoCustomColumnsMessage()
     else
         msg = _("Calibre custom columns detected:\n") .. table.concat(lines, "\n")
+        msg = msg .. "\n\n" .. MetaIndex:getMetadataDiagnosticsMessage()
     end
     UIManager:show(InfoMessage:new{
         text = msg,

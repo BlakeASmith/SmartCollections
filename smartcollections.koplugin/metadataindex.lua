@@ -908,51 +908,134 @@ function MetaIndex:getTopTags(limit, books)
     return top
 end
 
+function MetaIndex:getManualOverridePath()
+    local ok_ds, DataStorage = pcall(require, "datastorage")
+    if ok_ds then
+        return DataStorage:getDataDir() .. "/cache/smartcollections.metadata.calibre"
+    end
+    return "koreader/cache/smartcollections.metadata.calibre"
+end
+
 function MetaIndex:getMetadataDiagnostics()
     self:ensureLoaded()
     local column_count = 0
     for _name in pairs(self._columns or {}) do
         column_count = column_count + 1
     end
+
+    local manual_path = self:getManualOverridePath()
+    local manual_exists = false
+    if ok_lfs and lfs and manual_path then
+        manual_exists = lfs.attributes(manual_path, "mode") == "file"
+    end
+
+    local sample_keys = {}
+    local sample_key_count = 0
+    for _, book in ipairs(self._books or {}) do
+        if book.calibre_custom and next(book.calibre_custom) then
+            for key in pairs(book.calibre_custom) do
+                if not sample_keys[key] then
+                    sample_keys[key] = true
+                    sample_key_count = sample_key_count + 1
+                    if sample_key_count >= 8 then
+                        break
+                    end
+                end
+            end
+        end
+        if sample_key_count >= 8 then
+            break
+        end
+    end
+
+    local key_list = {}
+    for key in pairs(sample_keys) do
+        table.insert(key_list, key)
+    end
+    table.sort(key_list)
+
     return {
         source = self._meta_source,
         path = self._meta_path,
         stripped = self._meta_stripped,
         book_count = #(self._books or {}),
         column_count = column_count,
+        manual_override_path = manual_path,
+        manual_override_exists = manual_exists,
+        sample_column_keys = key_list,
     }
+end
+
+local function format_metadata_source(source)
+    if source == "manual" then
+        return _("manual override file")
+    elseif source == "calibre_json" then
+        return _("Calibre metadata file on device")
+    elseif source == "calibre_cache" then
+        return _("KOReader Calibre search cache")
+    elseif source == "readhistory" then
+        return _("reading history only")
+    end
+    return _("unknown")
+end
+
+function MetaIndex:getMetadataDiagnosticsMessage()
+    self:ensureLoaded()
+    local diag = self:getMetadataDiagnostics()
+    local lines = {
+        _("Metadata diagnostics:"),
+        _("• Source: ") .. format_metadata_source(diag.source),
+    }
+    if diag.path then
+        table.insert(lines, _("• File: ") .. diag.path)
+    end
+    table.insert(lines, _("• Books loaded: ") .. tostring(diag.book_count or 0))
+    table.insert(lines, _("• Custom columns found: ") .. tostring(diag.column_count or 0))
+    table.insert(lines, _("• Override path: ") .. (diag.manual_override_path or ""))
+    table.insert(lines, _("• Override file present: ") .. (diag.manual_override_exists and _("yes") or _("no")))
+    if diag.stripped then
+        table.insert(lines, _("• Custom columns in file: missing (metadata was stripped)"))
+    end
+    if diag.sample_column_keys and #diag.sample_column_keys > 0 then
+        table.insert(lines, _("• Example columns: ") .. table.concat(diag.sample_column_keys, ", "))
+    end
+    return table.concat(lines, "\n")
 end
 
 function MetaIndex:getNoCustomColumnsMessage()
     self:ensureLoaded()
     local diag = self:getMetadataDiagnostics()
+    local details = self:getMetadataDiagnosticsMessage()
     if diag.stripped then
         return _(
-            "No Calibre custom columns detected. The metadata file on your device appears to have been stripped of custom columns (this often happens after KOReader's Calibre plugin processes the library).\n\n"
-            .. "Copy the full metadata.calibre from your Calibre library on your computer to:\n"
-            .. "koreader/cache/smartcollections.metadata.calibre\n\n"
-            .. "Then restart KOReader. For fanfic-organizer libraries, look for the collections column (label: collections)."
-        )
+            "No Calibre custom columns detected. The metadata file was loaded, but it does not contain custom column data (user_metadata).\n\n"
+            .. "This usually means the copy on the device is a stripped-down sync file, not the full metadata from your Calibre library on the computer.\n\n"
+            .. "On your computer, open the Calibre library folder and copy metadata.calibre to the override path shown below. "
+            .. "Use the file from your Calibre library folder on the PC — not a copy already on the e-reader.\n\n"
+            .. "fanfic-organizer stores collections in a custom column named collections (lookup: #collections). "
+            .. "That is a custom column, not KOReader's Collections shelf filter.\n\n"
+        ) .. details
     end
     if diag.source == "readhistory" then
         return _(
             "No Calibre custom columns detected. Smart Collections could not find a Calibre metadata file and is only seeing books from your reading history.\n\n"
-            .. "Set KOReader's home folder to your Calibre library root, or copy metadata.calibre to koreader/cache/smartcollections.metadata.calibre."
-        )
+            .. "Copy metadata.calibre from your Calibre library on the computer to the override path below. "
+            .. "The filename on the device must be exactly smartcollections.metadata.calibre (not just metadata.calibre).\n\n"
+        ) .. details
     end
     if diag.source == "calibre_cache" then
         return _(
             "No Calibre custom columns detected. Smart Collections fell back to KOReader's Calibre search cache, which does not include custom columns.\n\n"
-            .. "Copy the full metadata.calibre from your Calibre library to koreader/cache/smartcollections.metadata.calibre."
-        )
+            .. "Copy the full metadata.calibre from your Calibre library to the override path below.\n\n"
+        ) .. details
     end
     if diag.book_count == 0 then
         return _(
-            "No Calibre custom columns detected. No books were found in the metadata source.\n\n"
-            .. "Check that KOReader's home folder points at your Calibre library, or copy metadata.calibre to koreader/cache/smartcollections.metadata.calibre."
-        )
+            "No Calibre custom columns detected. A metadata file was found or configured, but no books were loaded from it.\n\n"
+            .. "Check that you copied the JSON metadata.calibre file (not metadata.db).\n\n"
+        ) .. details
     end
-    return _("No Calibre custom columns detected in metadata.")
+    return _("No Calibre custom columns detected in metadata.\n\n") .. details
 end
 
 function MetaIndex:getCustomColumns()
