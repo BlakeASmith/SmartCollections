@@ -15,6 +15,8 @@ This plugin is self‑contained and does not modify KOReader’s core files.
 
 ## Installation
 
+### KOReader plugin
+
 1. Download or clone this plugin so that you have a folder named:
 
    - `smartcollections.koplugin/`
@@ -29,6 +31,40 @@ This plugin is self‑contained and does not modify KOReader’s core files.
 4. In KOReader, go to:
 
    - `Tools → Plugin management` and ensure **Smart Collections** is enabled if needed.
+
+### Calibre plugin (recommended — automatic metadata sync)
+
+To avoid manually copying `metadata.calibre` to the Kobo, install the companion **Smart Collections Metadata Sync** Calibre plugin. It runs when your Kobo is connected over USB and writes full metadata (including fanfic-organizer custom columns like `collections`) to the path Smart Collections reads on the device.
+
+1. Build the plugin zip (or download it from a release, when available):
+
+   ```bash
+   python makeplugin.py zip
+   ```
+
+2. In Calibre: **Preferences → Plugins → Load plugin from file** → choose `SmartCollectionsSync.zip`.
+
+3. Restart Calibre.
+
+4. Connect the Kobo over USB and let Calibre open it as usual.
+
+5. The plugin deploys automatically after the device finishes syncing. You can also run it manually from the toolbar: **Smart Collections metadata**.
+
+**What it does:** writes `smartcollections.metadata.calibre` to `.adds/koreader/cache/` on the Kobo (KOReader’s default install location). That file includes all Calibre custom columns from your open library for books currently on the device — including fanfic-organizer’s **collections**, **fandom**, **relationships**, etc.
+
+**Typical workflow with fanfic-organizer + Kobo:**
+
+1. Manage your library in Calibre with fanfic-organizer (recompute collections, etc.).
+2. Connect the Kobo via USB and send/sync books as you normally would.
+3. The Calibre plugin deploys metadata automatically.
+4. On the Kobo, open KOReader → **Tools → Smart Collections → show custom columns** to verify `collections` appears.
+5. Enable **collections** in Smart Collections settings, then filter via **More filters → Custom columns…**.
+
+Plugin settings (Calibre → Preferences → Plugins → Smart Collections Metadata Sync → Customize plugin):
+
+- **Deploy automatically when a device is connected** — on by default.
+- **KOReader folder on device** — default `.adds/koreader` (standard Kobo + KOReader install).
+
 
 ## Where to find it in KOReader
 
